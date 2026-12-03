@@ -1,0 +1,34 @@
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    wan0:
+      match:
+        macaddress: 08:00:27:aa:01:01
+      set-name: wan0
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      addresses:
+      - 192.0.2.1/24
+    lan0:
+      match:
+        macaddress: 08:00:27:aa:01:02
+      set-name: lan0
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      addresses:
+      - 10.61.10.1/24
+    dmz0:
+      match:
+        macaddress: 08:00:27:aa:01:03
+      set-name: dmz0
+      dhcp4: false
+      dhcp6: false
+      accept-ra: false
+      link-local: []
+      addresses:
+      - 10.61.20.1/24

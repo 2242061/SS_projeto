@@ -1,0 +1,105 @@
+SEGURANÇA DE SISTEMAS 2026/27 | FASE 1 — DO ZERO AO PORTAL HTTPS
+Caderno de montagem para Ubuntu Server 24.04 e VirtualBox. Os nomes e endereços são escolhas da equipa a confirmar. Usa VMs de laboratório dedicadas, pela consola. O ZIP é de trabalho, ainda não é a entrega final.
+
+1 | Perceber o cenário
+Uma empresa publica um portal e tem colaboradores internos e remotos. Uma falha no portal não deve dar acesso à LAN. O gateway liga três redes; o cliente de fora só tem acesso ao portal publicado. Nesta fase a “Internet” é simulada, sem publicar serviços na tua rede doméstica.
+
+2 | Criar as máquinas e preparar os pacotes
+Instala Ubuntu Server numa VM base. Se começares por clones, escolhe clones completos e gera identidades de máquina e chaves de host SSH distintas (ou usa instalações independentes). Dá a cada VM o hostname da tabela. Enquanto ainda têm um adaptador NAT temporário, instala os pacotes:
+  gw01:    sudo apt update && sudo apt install iptables iptables-persistent openssh-server fail2ban
+  web01:   sudo apt update && sudo apt install nginx openssh-server fail2ban
+  admin01: sudo apt update && sudo apt install curl openssl openssh-client netcat-openbsd
+  ext01:   sudo apt update && sudo apt install curl netcat-openbsd
+Nesta fase fail2ban fica instalado para a etapa seguinte; ainda não se demonstrou proteção antiabuso. Guarda um snapshot antes das alterações. Desliga as VMs. Remove os adaptadores NAT/bridge de TODAS antes de iniciares os testes; uma segunda placa pode contornar o gateway.
+
+3 | Ligar cada placa à rede correta
+Em Definições > Rede escolhe «Rede interna», escreve o nome exato da rede, ativa «cabo ligado» e, nas opções avançadas, define o endereço MAC da linha (12 caracteres, sem separadores). Estes MACs ligam o YAML à placa certa.
+
+VM       Placa   Rede interna    MAC            Nome Linux   IPv4 /24
+gw01     1       SS-WAN          080027AA0101   wan0         192.0.2.1
+gw01     2       SS-LAN          080027AA0102   lan0         10.61.10.1
+gw01     3       SS-DMZ          080027AA0103   dmz0         10.61.20.1
+web01    1       SS-DMZ          080027AA0201   dmz0         10.61.20.10
+admin01  1       SS-LAN          080027AA0301   lan0         10.61.10.10
+ext01    1       SS-WAN          080027AA0401   wan0         192.0.2.10
+
+admin01 e web01 usam o .1 do próprio segmento como gateway. ext01 só precisa da rota diretamente ligada para falar com 192.0.2.1. O gateway não precisa de rota para a Internet nesta fase. O laboratório é IPv4.
+
+4 | Aplicar os endereços (uma VM de cada vez)
+Transfere a pasta do projeto por um meio local, por exemplo uma pasta partilhada ou uma imagem ISO. Nos comandos abaixo parte da pasta onde está este guia. Usa a consola da VM. Exemplo para gw01; repete trocando gw01 por web01, admin01 ou ext01 na linha install.
+  ip -br link
+  sudo mkdir -p /root/ss-netplan-original
+  sudo cp -a /etc/netplan/. /root/ss-netplan-original/
+  sudo ls -l /etc/netplan
+Numa VM dedicada, move os YAML antigos para a pasta de cópia, fora de /etc/netplan, para não misturar DHCP com esta configuração. Se a instalação usar cloud-init para gerar a rede, desativa a geração antes de reiniciar: cria /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg com a linha «network: {config: disabled}» e regista essa alteração para o relatório.
+  sudo install -m 600 gw01/netplan/60-ss.yaml /etc/netplan/60-ss.yaml
+  sudo netplan generate
+Se não houver erros, reinicia pela consola para aplicar também os nomes das placas:
+  sudo reboot
+Depois verifica:
+  ip -br addr
+  ip route
+Confere os IPs da tabela. Em admin01 experimenta ping -c 2 10.61.10.1 quando o gateway estiver configurado. Não avances se a interface ou a rede não corresponder.
+
+5 | Transformar gw01 em firewall
+No gw01, pela consola, com as três placas já confirmadas:
+  sudo iptables-save | sudo tee /root/ss-antes.rules >/dev/null
+  sudo iptables-restore --test < gw01/iptables/rules.v4
+  sudo iptables-restore < gw01/iptables/rules.v4
+  sudo install -m 600 gw01/iptables/rules.v4 /etc/iptables/rules.v4
+  sudo install -m 644 gw01/sysctl/60-ss.conf /etc/sysctl.d/60-ss.conf
+  sudo sysctl -p /etc/sysctl.d/60-ss.conf
+  sudo systemctl enable netfilter-persistent
+  sudo iptables -S
+  sudo iptables -t nat -S
+Aplica o filtro antes de ativar o encaminhamento. Em caso de erro, pela consola repõe com sudo iptables-restore < /root/ss-antes.rules (usar uma shell root se necessário para ler o ficheiro). Se já guardaste as regras novas, repõe também a cópia persistente antes de reiniciar.
+
+Como ler rules.v4:
+• INPUT controla o tráfego para o gateway: permite loopback, respostas, SSH do posto de administração e ping da LAN; o resto é descartado.
+• PREROUTING traduz apenas TCP/443 recebido pela WAN no IP 192.0.2.1 para o portal na DMZ.
+• FORWARD decide depois dessa tradução: deixa passar HTTPS publicado e administração SSH/HTTPS do posto admin01 para web01. Aceita respostas de ligações permitidas e descarta estados inválidos. Sem permissão para novas ligações DMZ → LAN.
+• OUTPUT está em ACCEPT para tráfego criado pelo próprio gateway. Isto não abre FORWARD. A política de saída do proxy será revista quando houver Squid.
+• O ficheiro substitui filter e nat; quando configurares fail2ban, coordena a reposição com as regras dinâmicas do serviço.
+
+6 | Instalar o portal e o certificado
+Em admin01, a partir da pasta do projeto:
+  bash ferramentas/gerar-tls.sh "$HOME/pki-ss"
+Usa uma pasta nova. O script cria uma autoridade certificadora (CA) de laboratório e um certificado para portal.ss.test, válido por 90 dias. A chave ca.key fica apenas em admin01, fora do projeto; não a entregues. Para o protótipo o par de chaves do portal também é gerado em admin01. Envia só portal.crt e portal.key para web01, através de SSH; substitui UTILIZADOR pelo login que criaste:
+  scp ~/pki-ss/portal.crt ~/pki-ss/portal.key UTILIZADOR@10.61.20.10:
+Em web01, a partir da pasta do projeto:
+  sudo install -d -m 700 /etc/nginx/ss
+  sudo install -m 600 ~/portal.key /etc/nginx/ss/portal.key
+  sudo install -m 644 ~/portal.crt /etc/nginx/ss/portal.crt
+  rm ~/portal.key
+  sudo install -d /var/www/ss
+  sudo install -m 644 web01/site/index.html /var/www/ss/index.html
+  sudo install -m 644 web01/nginx/portal.conf /etc/nginx/sites-available/portal.conf
+  sudo ln -sfn /etc/nginx/sites-available/portal.conf /etc/nginx/sites-enabled/portal.conf
+  sudo rm -f /etc/nginx/sites-enabled/default
+  sudo nginx -t && sudo systemctl reload nginx
+  sudo ss -lnt
+Deve aparecer TCP/443. Regista a desativação do site predefinido no relatório. Para ext01, transfere por meio local apenas o certificado público ca.crt para a pasta pessoal. Não copies a pasta pki-ss inteira.
+
+7 | Demonstrar e recolher provas (resultados ESPERADOS; preencher com os reais)
+Em ext01, tenta entrar no portal. --resolve aponta o nome para o gateway externo; --cacert confia na CA da equipa e mantém a verificação do nome. Não uses -k.
+  curl --noproxy '*' --connect-timeout 4 --cacert ~/ca.crt --resolve portal.ss.test:443:192.0.2.1 https://portal.ss.test/
+Esperado: página «Portal da organização». Em web01, procura a entrada correspondente em /var/log/nginx/access.log.
+Em ext01:
+  nc -vz -w 3 192.0.2.1 22
+Esperado: sem ligação SSH. Confirma que SSH funciona a partir da origem permitida, para distinguir bloqueio de ausência de serviço:
+  Em admin01: ssh UTILIZADOR@10.61.10.1
+  Em admin01: ssh UTILIZADOR@10.61.20.10
+Em gw01:
+  sudo iptables -vnL INPUT
+  sudo iptables -vnL FORWARD
+  sudo iptables -t nat -vnL PREROUTING
+Compara contadores antes e depois. Regista origem, destino, comando, resultado real e data. Se HTTPS falhar: testa de admin01 diretamente para 10.61.20.10 com o mesmo curl, substituindo o IP e usando ~/pki-ss/ca.crt. Se falhar também por dentro, verifica Nginx, certificado e rota; se só falhar por fora, verifica DNAT e FORWARD.
+
+8 | O que falta para entregar
+• Squid (segunda firewall): instalar em gw01, permitir 3128 apenas da LAN, manter as proteções de portas e CONNECT; demonstrar um domínio permitido e um bloqueado, sem acesso web direto pelos clientes. No laboratório isolado usar destinos locais de teste.
+• SSH e fail2ban em TODOS os servidores (gw01 e web01 neste desenho): configurar e verificar acesso por chave antes de retirar passwords; testar a política de bloqueio e guardar evidências por servidor.
+• VPN WireGuard em gw01 com cliente ext01: definir rede própria, limitar destinos e validar o acesso antes/depois da ligação. Não dar SSH ao exterior como atalho.
+• Backups automáticos: definir destino distinto, agendar, demonstrar cópia e restauro de um ficheiro e comparar o conteúdo recuperado.
+• Aprofundar hardening, testar persistência após reinício, recolher provas reais e rever regras quando os serviços mudarem.
+• Relatório: desenho lógico com nomes, SO, IPs e serviços; justificações das regras; configurações alteradas; declaração e apêndice de IA. Equipa de 4–5 salvo exceção autorizada. Todos apresentam e demonstram serviços. Data no Moodle/calendário.
+• Entrega FINAL: TeamX.zip, pasta TeamX/, TeamX-report.pdf e configurações alteradas organizadas por máquina/serviço. X é o nome da equipa no Moodle; nome errado implica penalização de 10%. Este pacote é material inicial; não o submetas como relatório final.

@@ -1,0 +1,21 @@
+*filter
+:INPUT DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+:FORWARD DROP [0:0]
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m conntrack --ctstate INVALID -j DROP
+-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A INPUT -i lan0 -s 10.61.10.10 -p tcp --dport 22 -m conntrack --ctstate NEW -j ACCEPT
+-A INPUT -i lan0 -s 10.61.10.0/24 -p icmp --icmp-type echo-request -j ACCEPT
+-A FORWARD -m conntrack --ctstate INVALID -j DROP
+-A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A FORWARD -i wan0 -o dmz0 -d 10.61.20.10 -p tcp --dport 443 -m conntrack --ctstate NEW --ctorigdst 192.0.2.1 -j ACCEPT
+-A FORWARD -i lan0 -o dmz0 -s 10.61.10.10 -d 10.61.20.10 -p tcp -m multiport --dports 22,443 -m conntrack --ctstate NEW -j ACCEPT
+COMMIT
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+-A PREROUTING -i wan0 -d 192.0.2.1 -p tcp --dport 443 -j DNAT --to-destination 10.61.20.10:443
+COMMIT

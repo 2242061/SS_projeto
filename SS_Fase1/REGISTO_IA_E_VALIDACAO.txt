@@ -1,0 +1,7 @@
+Registo inicial para o apêndice | 29-11-2026
+Pedido: «começa este projeto e explica me o que fizeste em cada passo»
+Ferramenta: ChatGPT / Codex, modelo GPT-6.2 Astra.
+Material: SS-project(2026-2027)(1).pdf.
+Utilização: interpretação do enunciado, proposta de topologia, configurações iniciais, roteiro, verificações e explicações. Anexar a conversa relevante e registar revisões/decisões dos alunos em todas as próximas fases.
+Verificação local: criada uma CA temporária; certificado aceite para portal.ss.test; um cliente validou a CA e o nome num servidor TLS temporário em loopback e recebeu o conteúdo da página via HTTP 200. A verificação com nome errado foi rejeitada. As chaves temporárias foram removidas. YAML analisado e endereços conferidos.
+Limites: não foram executados VirtualBox, Netplan, iptables ou Nginx nas VMs. O servidor temporário verifica TLS e conteúdo, não valida Nginx, DNAT ou isolamento. A equipa ainda tem de executar e documentar os testes da secção 7.
